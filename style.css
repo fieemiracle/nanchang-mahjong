@@ -247,3 +247,21 @@ dialog::backdrop{background:#021914a8;backdrop-filter:blur(4px)}
 }
 @media(max-width:355px){.brand h1{font-size:18px}nav{gap:4px}.bar>div{font-size:10px}.tool,.new{height:30px}}
 .bestPass{color:#5c3816;background:linear-gradient(#ffe6a6,#f7c464);box-shadow:0 3px #a77636,0 4px 10px #05291950}
+/* The same sample lets a new player compare the four seats. */
+.loudness,.voiceList,.listenRow{display:flex;align-items:center;gap:10px}
+.loudness{margin:9px 0 16px}
+.loudness input{flex:1;min-width:0;accent-color:#17654f;cursor:pointer}
+.loudness output{width:3.3em;text-align:right;font-variant-numeric:tabular-nums}
+.voiceList{--av:39px}
+.voiceSample{flex:1;min-width:0;flex-direction:column;position:relative;padding:12px 2px 9px;gap:3px;border:1px solid #d9dfc9;border-radius:13px;background:#f2f3e6}
+.voiceSample .avatar{box-shadow:0 1px 4px #27544821}.voiceSample .mine{font-size:17px}
+.voiceSample b{margin-top:4px;line-height:1.25}
+.voiceSample small,#voiceStatus{font-size:12px;color:#546e61}
+.voiceSample>svg{position:absolute;top:7px;right:7px;color:#507c65}
+.voiceSample:not(:disabled):hover,.voiceSample.speaking{border-color:#328267;background:#e6f1df}
+.voiceSample.speaking{box-shadow:0 0 0 2px #40876a55}
+.voiceSample.speaking>svg{color:#065637}
+.voiceSample:disabled{opacity:.55}
+#voiceStatus{display:block;margin:9px 0 2px}
+.listenRow{flex-wrap:wrap}
+@media(max-width:480px){.voiceList{gap:6px;--av:32px}.voiceSample{padding-top:14px}.voiceSample>svg{width:11px;top:5px;right:4px}.voiceSample small{font-size:11px}.listenRow button{padding:9px 13px}}

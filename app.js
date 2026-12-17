@@ -1,4 +1,5 @@
 import { name } from './tiles.js';
+import { callFor, createAnnouncer } from './voice.js';
 import { secondary, sequences } from './rules.js';
 import { createGame, discard, autoStep, ownActions, respond, recommend, ranks, readyTiles, isWild, labels, verbs, winds, seats, explain, lessons } from './game.js';
 import { icon, symbols, avatar, scenery, frame } from './art.js';
@@ -7,7 +8,7 @@ const $=s=>document.querySelector(s);
 const dialog=$('#modal');
 const get=(k,fallback)=>{try{return JSON.parse(localStorage.getItem('nc-lesson-'+k))??fallback}catch{return fallback}};
 const put=(k,v)=>{try{localStorage.setItem('nc-lesson-'+k,JSON.stringify(v))}catch{}};
-const defaults={speed:1,sound:true,coach:true,ron:'all',sevenWild:false};
+const defaults={speed:1,sound:true,speech:true,volume:85,coach:true,ron:'all',sevenWild:false};
 let prefs={...defaults,...get('settings',{})}, s=get('game-v1',null);
 if(!s?.players||!s?.options) s=createGame({lesson:true,options:rules()});
 s.course??=0;
@@ -28,13 +29,49 @@ function tile(t,extra='',mark=false){
 }
 const strip=(a,mark=false)=>'<span class="strip">'+a.map(t=>tile(t,'',mark)).join('')+'</span>';
 const group=(t,text)=>'<span class="example">'+strip(t)+'<small>'+text+'</small></span>';
+let announcer;
+const hasSpeech=()=>prefs.sound&&prefs.speech;
+function speakerStatus(id){
+ document.querySelectorAll('.voiceSample').forEach((el,i)=>el.classList.toggle('speaking',i===id));
+ const status=$('#voiceStatus');
+ if(status)status.textContent=id==='error'?'未能播放语音，请检查浏览器的声音权限。':
+  !prefs.sound?'牌桌已静音，开启总开关后可试听。':!prefs.speech?'开启语音报牌后可试听。':'点头像试听同一张「八万」，听听谁在出牌。';
+}
+function enableAudio(){
+ if(!prefs.sound)return;
+ try{
+  const Audio=window.AudioContext||window.webkitAudioContext;
+  if(!Audio)return;
+  if(!ctx||ctx.state==='closed'){
+   ctx=new Audio();
+   announcer=createAnnouncer(ctx,JSON.parse($('#voiceBank').textContent),speakerStatus);
+  }
+  announcer.volume(prefs.volume/100);
+  if(ctx.state!=='running')ctx.resume().catch(()=>speakerStatus('error'));
+ }catch{speakerStatus('error')}
+}
+function preview(call){
+ if(!hasSpeech())return;
+ if(!announcer){speakerStatus('error');return}
+ announcer.stop();
+ announcer.say(call);
+}
+function audioForChanges(previous){
+ const changes=s.log.slice(previous);
+ if(s.result?.id>=0)play('hu');
+ else if(choosing()||changes.some(e=>verbs[e.kind]))play('claim');
+ else if(changes.some(e=>e.kind==='discard'))play('drop');
+ if(hasSpeech()){
+  for(const e of changes)announcer?.say(callFor(e,s.result),prefs.speed<1);
+ }
+}
 function play(kind){
  if(!prefs.sound||!ctx||ctx.state!=='running')return;
  const freq=kind==='hu'?[523,659,784,1047]:kind==='claim'?[530,720]:kind==='pick'?[570]:[290,185];
  freq.forEach((f,n)=>{
   const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+n*(kind==='hu'?.12:kind==='claim'?.085:.027);
   o.type='sine';o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*.76,t+.09);
-  g.gain.setValueAtTime(.11,t);g.gain.exponentialRampToValueAtTime(.0001,t+(kind==='hu'?.33:.11));
+  g.gain.setValueAtTime(hasSpeech()&&kind!=='pick'?.043:.11,t);g.gain.exponentialRampToValueAtTime(.0001,t+(kind==='hu'?.33:.11));
   o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+.38);
  });
 }
@@ -168,16 +205,13 @@ function schedule(){
  timer=setTimeout(()=>{
   const length=s.log.length;
   autoStep(s);
-  const updates=s.log.slice(length);
-  if(finished()) play('hu');
-  else if(choosing()||updates.some(x=>verbs[x.kind]))play('claim');
-  else if(updates.some(x=>x.kind==='discard'))play('drop');
+  audioForChanges(length);
   stored();render();
   if(finished())show('end');
- },delay);
+ },Math.max(delay,hasSpeech()?announcer?.remaining()||0:0));
 }
 function render(){
- $('nav').innerHTML=tool('book','玩法手册','book',true)+tool('sound',prefs.sound?'关闭音效':'打开音效',prefs.sound?'volume':'silent')+tool('settings','设置','settings')+button('new',icon('refresh',17)+'新一局','new');
+ $('nav').innerHTML=tool('book','玩法手册','book',true)+tool('sound',prefs.sound?'关闭所有声音':'打开所有声音',prefs.sound?'volume':'silent')+tool('settings','设置','settings')+button('new',icon('refresh',17)+'新一局','new');
  rows=myTurn()?ranks(s):[];
  ready=running()||choosing()?readyTiles(s):[];
  actions=choosing()?s.prompt.choices:myTurn()?ownActions(s):[];
@@ -255,13 +289,22 @@ function analyze(){
  (wilds.length?heading('可以灵活使用的精',strip(wilds,true)+para('胡牌时可以替代缺少的那张牌。')):'')+
  (rows.length?heading('比较几种出牌',rows.slice(0,4).map(r=>'<div class="compare">'+tile(r.tile)+'<b>打'+name(r.tile)+'</b><span>'+(r.waits.length?'听 '+r.waits.length+' 种牌':'摸到'+shortList(r.improves,2)+'有帮助')+'</span></div>').join('')):'');
 }
+function voiceSettings(){
+ const descriptions=['温和女声','清亮男声','低沉男声','明快女声'];
+ const keys=labels.map((label,id)=>button('sample-'+id,(id?avatar(id):'<span class="mine">我</span>')+
+  '<b>'+label+'</b><small>'+descriptions[id]+'</small>'+icon('volume',13),'voiceSample',
+  'aria-label="试听'+label+'的'+descriptions[id]+'"'+(hasSpeech()?'':' disabled'))).join('');
+ return '<div id="samples"><label class="loudness">报牌音量<input type="range" min="5" max="100" step="5" value="'+prefs.volume+'" aria-label="报牌音量" '+(hasSpeech()?'':'disabled')+'><output>'+prefs.volume+'%</output></label><div class="voiceList">'+keys+'</div><small id="voiceStatus" role="status"></small></div>';
+}
 function settings(){
  const choice=(key,label,items)=>'<label class="option">'+label+'<select data-key="'+key+'">'+items.map(([v,text])=>'<option value="'+v+'" '+(String(prefs[key])===String(v)?'selected':'')+'>'+text+'</option>').join('')+'</select></label>';
- return heading('陪练方式',choice('speed','出牌速度',[[1.9,'慢慢学'],[1,'标准'],[.45,'快速']])+choice('coach','教练提示',[[true,'开启'],[false,'关闭']])+choice('sound','牌桌音效',[[true,'开启'],[false,'关闭']]))+
+ return heading('陪练方式',choice('speed','出牌速度',[[1.9,'慢慢学'],[1,'标准'],[.45,'快速']])+choice('coach','教练提示',[[true,'开启'],[false,'关闭']]))+
+ heading('声音与报牌',choice('sound','声音总开关',[[true,'开启'],[false,'静音']])+choice('speech','语音报牌',[[true,'开启'],[false,'关闭']])+voiceSettings())+
  heading('新一局生效',choice('ron','接炮规则',[['all','允许点炮胡'],['special','用精的平胡需自摸'],['self','只许自摸']])+choice('sevenWild','七星十三烂',[[false,'七张真实字牌'],[true,'允许用精补字牌']])+para('只许自摸时也不允许抢杠胡。规则随新一局开始更新，不会改变当前牌局。'))+button('close','完成','confirm');
 }
 function show(key){
  clearTimeout(timer);
+ if(key!=='end')announcer?.stop();
  let title='',html='',footer='';
  if(key==='book'){
   title='新手玩法手册';html=guide();
@@ -279,7 +322,7 @@ function show(key){
  else if(key.startsWith('event-')){
   const e=s.log[+key.split('-')[1]];
   title=labels[e.who]+eventText(e)+name(e.tile);
-  html=examples(...(e.tiles?[group(e.tiles,verbs[e.kind])]:e.tile!==undefined?[group([e.tile],name(e.tile))]:[]))+para(e.detail)+button('history','全部牌局动态','soft');
+  html=examples(...(e.tiles?[group(e.tiles,verbs[e.kind])]:e.tile!==undefined?[group([e.tile],name(e.tile))]:[]))+para(e.detail)+'<div class="listenRow">'+(hasSpeech()&&callFor(e,s.result)?button('listen-'+key.split('-')[1],icon('volume',17)+'再听一次','confirm'):'')+button('history','全部牌局动态','soft')+'</div>';
  }else if(key==='analysis'){title='我的手牌';html=analyze()}
  else if(key==='actions'){
   title='现在能做什么？';
@@ -288,6 +331,7 @@ function show(key){
  }
  dialog.innerHTML='<div class="modalHead"><h2 id="modalTitle">'+title+'</h2>'+button('close',icon('close'),'plain','aria-label="关闭"')+'</div><div class="modalBody">'+html+'</div>'+(footer?'<div class="modalFoot">'+footer+'</div>':'');
  if(!dialog.open)dialog.showModal();
+ if(key==='settings')speakerStatus(hasSpeech()&&!announcer?'error':null);
  dialog.querySelector('.modalBody').scrollTop=0;
 }
 function saveDecision(){
@@ -296,10 +340,12 @@ function saveDecision(){
 }
 function move(t){
  saveDecision();
+ const length=s.log.length;
  discard(s,t);
- play('drop');stored();render();
+ audioForChanges(length);stored();render();
 }
 function start(lesson,course=0){
+ announcer?.stop();
  const dealer=s.lesson||!finished()?0:s.result.id<0||s.result.id===s.dealer?s.dealer:(s.dealer+1)%4;
  s=createGame({lesson,course,dealer,round:lesson||s.lesson?1:s.round+1,options:rules()});
  selected=-1;paused=false;undoState=null;
@@ -308,17 +354,22 @@ function start(lesson,course=0){
 document.addEventListener('click',e=>{
  const btn=e.target.closest('[data-act]');
  if(!btn||btn.disabled)return;
- if(!ctx && window.AudioContext)ctx=new AudioContext();
- if(ctx?.state==='suspended')ctx.resume().catch(()=>{});
+ enableAudio();
  const a=btn.dataset.act;
  const i=Number(a.split('-')[1]);
  if(a==='close'){dialog.close();return}
+ if(a.startsWith('sample-')){preview({who:i,word:'八万'});return}
+ if(a.startsWith('listen-')){preview(callFor(s.log[i],s.result));return}
  if(a.startsWith('course-')||a==='random'){start(a!=='random',a==='random'?0:i);return}
  if(a==='sound'||a==='coach'){
-  prefs[a]=!prefs[a];put('settings',prefs);if(a==='sound')play('pick');render();return;
+  prefs[a]=!prefs[a];put('settings',prefs);if(a==='sound'){
+   if(!prefs.sound)announcer?.stop();
+   else{enableAudio();play('pick')}
+  }
+  render();return;
  }
- if(a==='pause'){paused=!paused;table();controls();schedule();return}
- if(a==='undo'&&undoState){s=JSON.parse(undoState);undoState=null;selected=-1;stored();render();return}
+ if(a==='pause'){paused=!paused;if(paused)announcer?.stop();table();controls();schedule();return}
+ if(a==='undo'&&undoState){announcer?.stop();s=JSON.parse(undoState);undoState=null;selected=-1;stored();render();return}
  if(a.startsWith('select-')&&myTurn()){
   if(i===selected){move(s.players[0].hand[i]);return}
   selected=i;play('pick');controls();sidebar();
@@ -326,25 +377,45 @@ document.addEventListener('click',e=>{
  }
  if(a==='discard'&&selected>=0&&myTurn()){move(s.players[0].hand[selected]);return}
  if(a==='pass'||a.startsWith('respond-')){
-  saveDecision();respond(s,a==='pass'?-1:i);play(finished()?'hu':'claim');stored();render();
+  saveDecision();
+  const length=s.log.length;
+  respond(s,a==='pass'?-1:i);
+  audioForChanges(length);stored();render();
   if(finished())show('end');return;
  }
  if(a==='book'||a.startsWith('chapter-')||a==='jing'){book=a==='jing'?2:a==='book'?0:i;show('book');return}
  show(a);
+});
+dialog.addEventListener('input',e=>{
+ if(e.target.type!=='range')return;
+ prefs.volume=Number(e.target.value);
+ announcer?.volume(prefs.volume/100);
+ $('#samples output').textContent=prefs.volume+'%';
+ put('settings',prefs);
 });
 dialog.addEventListener('change',e=>{
  const key=e.target.dataset.key;
  if(!key)return;
  const val=e.target.value;
  prefs[key]=key==='speed'?Number(val):val==='true'?true:val==='false'?false:val;
+ if(key==='speech'||key==='sound'){
+  if(!hasSpeech())announcer?.stop();
+  enableAudio();
+  $('#samples').outerHTML=voiceSettings();
+  speakerStatus(hasSpeech()&&!announcer?'error':null);
+ }
  put('settings',prefs);render();
 });
-dialog.addEventListener('close',schedule);
+dialog.addEventListener('close',()=>{announcer?.stop();schedule()});
 dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()});
-document.addEventListener('visibilitychange',schedule);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)announcer?.stop();
+ schedule();
+});
+window.addEventListener('pagehide',()=>announcer?.stop());
 document.addEventListener('keydown',e=>{
  if(dialog.open||e.repeat)return;
  if(e.key==='Escape'&&selected!==-1){selected=-1;controls();sidebar()}
- if(e.key===' '&&running()&&document.activeElement===document.body){e.preventDefault();paused=!paused;table();controls();schedule()}
+ if(e.key===' '&&running()&&document.activeElement===document.body){e.preventDefault();paused=!paused;if(paused)announcer?.stop();table();controls();schedule()}
 });
 initialize();
